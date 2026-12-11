@@ -21,6 +21,7 @@ $resolver = new SocketResolver(
     timeout: 3.0,                   // seconds
     attempts: 2,                    // UDP retries before giving up
     zeroX20: false,                 // opt-in mixed-case anti-spoofing (see below)
+    tcp: false,                     // ask over TCP only (see below)
 );
 
 $resolver->query('example.com', RecordType::A);
@@ -35,6 +36,11 @@ rejected as malformed. `zeroX20: true` additionally randomises the query name's
 letter case and requires an exact-case echo, for extra entropy; it is off by default
 because a minority of authoritative servers normalise case and would then be
 unreachable.
+
+**TCP only.** With `tcp: true` every query goes over TCP, which every nameserver
+must answer (RFC 7766). Use it where a firewall drops UDP replies from port 53:
+there, a UDP query never gets an answer and waits out its timeouts. A concurrent
+batch then runs its queries one after another.
 
 **RCODE, IPv6, and IDN.** The response code is surfaced on `DnsResponse::$rcode`
 (and `isNxDomain()` / `isServFail()` / `succeeded()`), so "the name doesn't exist"

@@ -30,6 +30,10 @@ use Cbox\Dns\ValueObjects\QueryRequest;
  * exact-case echo, for extra entropy against spoofers — off by default because a
  * minority of authoritative servers normalise case and would then be unreachable.
  * A lost UDP datagram is retried up to `$attempts` times before the query fails.
+ *
+ * With `$tcp` every query goes over TCP (RFC 7766 requires every nameserver to answer
+ * on TCP). Use it where a firewall drops UDP replies from port 53, which otherwise
+ * makes every lookup wait out its timeouts.
  */
 class SocketResolver implements ConcurrentResolver, Resolver
 {
@@ -43,6 +47,7 @@ class SocketResolver implements ConcurrentResolver, Resolver
         private readonly bool $zeroX20 = false,
         private readonly Encoder $encoder = new Encoder,
         private readonly Decoder $decoder = new Decoder,
+        private readonly bool $tcp = false,
     ) {}
 
     public function query(string $host, RecordType $type, ?string $nameserver = null, bool $recursion = true, bool $dnssec = false): DnsResponse
@@ -94,6 +99,16 @@ class SocketResolver implements ConcurrentResolver, Resolver
      */
     public function queryConcurrently(array $requests): array
     {
+        if ($this->tcp) {
+            return array_map(function (QueryRequest $request): DnsResponse {
+                try {
+                    return $this->query($request->host, $request->type, $request->nameserver, $request->recursion, $request->dnssec);
+                } catch (DnsException) {
+                    return $this->emptyResponse($request);
+                }
+            }, $requests);
+        }
+
         $results = [];
 
         // Cap the number of sockets open at once so a huge batch cannot exhaust file
@@ -150,11 +165,16 @@ class SocketResolver implements ConcurrentResolver, Resolver
     }
 
     /**
-     * A single UDP exchange, falling back to TCP on a truncated answer. Retries and
-     * response validation are owned by {@see self::query()}, which loops over this.
+     * A single UDP exchange, falling back to TCP on a truncated answer, or a TCP
+     * exchange when `$tcp` is set. Retries and response validation are owned by
+     * {@see self::query()}, which loops over this.
      */
     private function transceive(string $nameserver, string $message): string
     {
+        if ($this->tcp) {
+            return $this->overTcp($nameserver, $message);
+        }
+
         $response = $this->overUdp($nameserver, $message);
 
         return Decoder::isTruncated($response)
